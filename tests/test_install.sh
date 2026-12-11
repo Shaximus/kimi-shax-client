@@ -35,4 +35,11 @@ ls "$H2"/config.toml.bak-shax-* >/dev/null || fail "no backup"
 KIMI_CODE_HOME="$H2" ./uninstall.sh >/dev/null; grep -q 'shax-ark' "$H2/config.toml" && fail "block not removed"; grep -q '^\[providers.mine\]' "$H2/config.toml" || fail "uninstall damaged user config"
 # 7 the real Kimi CLI parses the result (no model is invoked)
 if command -v kimi >/dev/null; then ./install.sh --url "$U" --key testkey-123 --no-install >/dev/null; KIMI_CODE_HOME="$KIMI_CODE_HOME" kimi provider list 2>&1 | grep -q 'shax-ark' || fail "kimi does not list the provider"; fi
+# 8 plain http to a non-local host is refused before any key is sent; userinfo refused
+if ./install.sh --url http://example.com --key testkey-123 --no-install --no-verify >/dev/null 2>&1; then fail "plain http to remote host accepted"; fi
+if ./install.sh --url https://u:p@example.com --key testkey-123 --no-install --no-verify >/dev/null 2>&1; then fail "userinfo URL accepted"; fi
+# 9 the key never appears in curl's argv (header goes via stdin): stub curl records its arguments
+mkdir -p "$T/bin"; printf '#!/bin/sh\necho "$@" >> %s/argv.log\ncat >/dev/null\nprintf 200\n' "$T" > "$T/bin/curl"; chmod +x "$T/bin/curl"
+PATH="$T/bin:$PATH" KIMI_CODE_HOME="$T/home3" ./install.sh --url https://example.com --key SECRETKEY-999 --no-install >/dev/null 2>&1 || true
+grep -q SECRETKEY-999 "$T/argv.log" && fail "key leaked into curl arguments"
 echo "all client installer tests passed"
