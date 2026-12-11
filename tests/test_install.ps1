@@ -65,7 +65,12 @@ try {
     # tools (fake node/npx/uv/chrome; Linux test host)
     if (-not $IsWindows) {
         $tb = Join-Path $T 'tbin'; $ub = Join-Path $T 'uvbin'; New-Item -ItemType Directory $tb, $ub | Out-Null
-        Set-Content (Join-Path $tb 'node') "#!/bin/sh`necho v22.20.0"; foreach ($n in 'npx', 'google-chrome') { Set-Content (Join-Path $tb $n) "#!/bin/sh`nexit 0" }
+        Set-Content (Join-Path $tb 'node') "#!/bin/sh`necho v22.20.0"; Set-Content (Join-Path $tb 'npm') @'
+#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" = --prefix ] && p=$2; shift; done
+d="$p/node_modules/chrome-devtools-mcp/out/Default/gen/src/bin"; mkdir -p "$d"; : > "$d/chrome-devtools-mcp.js"
+'@
+        foreach ($n in 'google-chrome') { Set-Content (Join-Path $tb $n) "#!/bin/sh`nexit 0" }
         Set-Content (Join-Path $ub 'openosint-mcp') "#!/bin/sh`nexit 0"; Set-Content (Join-Path $tb 'uv') "#!/bin/sh`n[ `"`$2`" = dir ] && echo $ub`nexit 0"
         & chmod -R +x $tb $ub; $oldPath = $env:PATH; $env:PATH = "${tb}:$oldPath"; Remove-Item Env:SHAX_NO_TOOLS
         $h8 = Join-Path $T 'home8'; New-Item -ItemType Directory $h8 | Out-Null; $mj = Join-Path $h8 'mcp.json'
@@ -74,7 +79,7 @@ try {
         $r2 = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h8 6>$null
         $raw = [IO.File]::ReadAllText($mj); $m = ($raw | ConvertFrom-Json).mcpServers
         Check 'tools install returns $true' (($r -eq $true) -and ($r2 -eq $true))
-        Check 'browser tool added' ($m.'chrome-devtools'.command -eq 'npx' -and $m.'chrome-devtools'.args[1] -like 'chrome-devtools-mcp@*')
+        Check 'browser tool added by absolute path' ($m.'chrome-devtools'.command -eq (Join-Path $tb 'node') -and (Test-Path $m.'chrome-devtools'.args[0]) -and $m.'chrome-devtools'.args[0].StartsWith($h8))
         Check 'user tools kept, arrays intact' ($m.openosint.command -eq 'my-own' -and $m.mine.command -eq 'x' -and $raw -match '"one"\s*\]')
         Check 'mcp.json has no BOM' ([IO.File]::ReadAllBytes($mj)[0] -ne 0xEF)
         $env:KIMI_CODE_HOME = $h8; & (Join-Path $root 'uninstall.ps1') 6>$null | Out-Null; Remove-Item Env:KIMI_CODE_HOME

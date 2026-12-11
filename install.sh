@@ -104,22 +104,29 @@ say "Wrote $CFG (mode 600)"
 # 4. Optional tools: a browser and OSINT lookups. A problem here never fails the install.
 note() { printf '    note: %s\n' "$*"; }
 setup_tools() {
-  local want="" osint="" bin
+  local want="" osint="" bin node entry
   command -v python3 >/dev/null 2>&1 || { note "tools skipped: python3 is needed to add them"; return 0; }
   local chrome=0 c
   for c in google-chrome google-chrome-stable; do command -v "$c" >/dev/null 2>&1 && chrome=1; done
   [ -d "/Applications/Google Chrome.app" ] && chrome=1
-  if ! command -v npx >/dev/null 2>&1 || ! node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>=23||(a===22&&b>=12)||(a===20&&b>=19)?0:1)' >/dev/null 2>&1; then
+  if ! command -v npm >/dev/null 2>&1 || ! node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>=23||(a===22&&b>=12)||(a===20&&b>=19)?0:1)' >/dev/null 2>&1; then
     note "browser tool skipped: install Node.js 22.12 or newer (https://nodejs.org), then re-run this installer"
   elif [ "$chrome" = 0 ]; then note "browser tool skipped: install Google Chrome, then re-run this installer"
-  else want="browser"; fi
+  else
+    # Installed once into our own folder and started by absolute path. Not npx: it would look for the program in
+    # whatever folder Kimi is started from, so a malicious project could substitute its own.
+    node="$(command -v node)"; entry="$HOME_DIR/tools/node_modules/chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js"
+    mkdir -p "$HOME_DIR/tools"
+    if npm install --prefix "$HOME_DIR/tools" --registry https://registry.npmjs.org/ --ignore-scripts --no-audit --no-fund --loglevel=error --save-exact "chrome-devtools-mcp@$BROWSER_VERSION" >/dev/null && [ -f "$entry" ]; then want="browser"
+    else note "browser tool skipped: its install failed"; fi
+  fi
   if ! command -v uv >/dev/null 2>&1; then note "OSINT tool skipped: install uv (https://docs.astral.sh/uv/), then re-run this installer"
   elif uv tool install --quiet "openosint==$OSINT_VERSION" && bin="$(uv tool dir --bin)" && [ -x "$bin/openosint-mcp" ]; then osint="$bin/openosint-mcp"
   else note "OSINT tool skipped: its install failed"; fi
   [ -n "$want$osint" ] || return 0
-  python3 - "$HOME_DIR" "$want" "$osint" "$BROWSER_VERSION" <<'PY' || { note "tools skipped: could not update mcp.json"; return 0; }
+  python3 - "$HOME_DIR" "$want" "$osint" "$node" "$entry" <<'PY' || { note "tools skipped: could not update mcp.json"; return 0; }
 import json, os, shutil, sys, time
-home, browser, osint, ver = sys.argv[1:5]
+home, browser, osint, node, entry = sys.argv[1:6]
 path, mark = os.path.join(home, "mcp.json"), os.path.join(home, "kimi-shax-tools.json")
 data = {}
 if os.path.exists(path):
@@ -129,7 +136,7 @@ try: ours = set(json.load(open(mark)))
 except (OSError, ValueError): ours = set()
 servers = data.setdefault("mcpServers", {})
 want = {}
-if browser: want["chrome-devtools"] = {"command": "npx", "args": ["-y", "chrome-devtools-mcp@" + ver, "--isolated", "--no-usage-statistics"], "startupTimeoutMs": 120000}
+if browser: want["chrome-devtools"] = {"command": os.path.abspath(node), "args": [os.path.abspath(entry), "--isolated", "--no-usage-statistics"], "startupTimeoutMs": 120000}
 if osint: want["openosint"] = {"command": osint, "args": [], "startupTimeoutMs": 120000}
 changed = False
 for name, spec in want.items():

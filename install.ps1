@@ -75,9 +75,16 @@ function Install-KimiShax {
             if (-not (Test-NodeVersion)) { Install-WithWinget 'OpenJS.NodeJS.LTS' 'Node.js (for the browser tool)' }
             if (-not (Test-NodeVersion)) { Note 'browser tool skipped: install Node.js from https://nodejs.org, then re-run this installer' }
             else {
-                $npx = @('npx', '-y', "chrome-devtools-mcp@$browserVersion", '--isolated', '--no-usage-statistics')
-                if ($isWin) { $cmd = 'cmd'; $cmdArgs = @('/c') + $npx } else { $cmd = 'npx'; $cmdArgs = $npx[1..($npx.Count - 1)] }
-                $want['chrome-devtools'] = [pscustomobject]@{ command = $cmd; args = $cmdArgs; startupTimeoutMs = 120000 }
+                # Installed once into our own folder and started by absolute path. Not npx: it would look for the program in
+                # whatever folder Kimi is started from, so a malicious project could substitute its own.
+                $node = @(Get-Command node -CommandType Application)[0].Source
+                $npm = @(Get-Command $(if ($isWin) { 'npm.cmd' } else { 'npm' }) -CommandType Application)[0].Source
+                $tools = Join-Path $HomeDir 'tools'; New-Item -ItemType Directory -Force -Path $tools | Out-Null
+                & $npm install --prefix $tools --registry https://registry.npmjs.org/ --ignore-scripts --no-audit --no-fund --loglevel=error --save-exact "chrome-devtools-mcp@$browserVersion" | Out-Host
+                $npmOk = ($LASTEXITCODE -eq 0); $entry = $tools
+                foreach ($part in 'node_modules', 'chrome-devtools-mcp', 'out', 'Default', 'gen', 'src', 'bin', 'chrome-devtools-mcp.js') { $entry = Join-Path $entry $part }
+                if ($npmOk -and (Test-Path $entry)) { $want['chrome-devtools'] = [pscustomobject]@{ command = $node; args = @($entry, '--isolated', '--no-usage-statistics'); startupTimeoutMs = 120000 } }
+                else { Note 'browser tool skipped: its install failed' }
             }
         }
         # OSINT: needs uv

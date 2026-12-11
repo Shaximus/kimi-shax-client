@@ -20,6 +20,7 @@ if os.path.exists(path):
     tmp = path + ".tmp"
     with open(tmp, "w") as f: json.dump(data, f, indent=2)
     os.replace(tmp, path)
+import shutil; shutil.rmtree(os.path.join(home, "tools", "node_modules", "chrome-devtools-mcp"), ignore_errors=True)
 os.remove(mark); print("removed tools: " + ", ".join(names))
 PY
 fi

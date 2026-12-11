@@ -61,13 +61,18 @@ KIMI_CODE_HOME="$H6" ./install.sh --url "$U" --key testkey-123 --no-install >/de
 [ "$(grep -c '^\[thinking\]' "$H6/config.toml")" = 1 ] || fail "duplicate [thinking] table"
 # 13 tools: added next to the user's own, idempotent, user's same-named tool kept, removed by uninstall
 B="$T/tbin"; mkdir -p "$B" "$T/uvbin"
-printf '#!/bin/sh\nexit 0\n' > "$B/node"; cp "$B/node" "$B/npx"; cp "$B/node" "$B/google-chrome"; cp "$B/node" "$T/uvbin/openosint-mcp"
+printf '#!/bin/sh\nexit 0\n' > "$B/node"; cat > "$B/npm" <<'NPM'
+#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" = --prefix ] && p=$2; shift; done
+d="$p/node_modules/chrome-devtools-mcp/out/Default/gen/src/bin"; mkdir -p "$d"; : > "$d/chrome-devtools-mcp.js"
+NPM
+cp "$B/node" "$B/google-chrome"; cp "$B/node" "$T/uvbin/openosint-mcp"
 printf '#!/bin/sh\n[ "$2" = dir ] && echo %s\nexit 0\n' "$T/uvbin" > "$B/uv"; chmod +x "$B"/* "$T/uvbin"/*
 H7="$T/home7"; mkdir -p "$H7"; printf '{"mcpServers":{"mine":{"command":"x"},"openosint":{"command":"my-own"}}}' > "$H7/mcp.json"
 tool_install() { PATH="$B:$PATH" SHAX_NO_TOOLS= KIMI_CODE_HOME="$H7" ./install.sh --url "$U" --key testkey-123 --no-install >/dev/null 2>&1; }
 q() { python3 -c "import json,sys;d=json.load(open('$H7/mcp.json'))['mcpServers'];sys.exit(0 if ($1) else 1)"; }
 tool_install || fail "install with tools failed"
-q "d['mine']['command']=='x' and d['openosint']['command']=='my-own' and d['chrome-devtools']['command']=='npx'" || fail "tools merge wrong"
+q "d['mine']['command']=='x' and d['openosint']['command']=='my-own' and d['chrome-devtools']['command']=='$B/node' and d['chrome-devtools']['args'][0]=='$H7/tools/node_modules/chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js'" || fail "tools merge wrong"
 s1=$(md5sum < "$H7/mcp.json"); tool_install; [ "$s1" = "$(md5sum < "$H7/mcp.json")" ] || fail "tools not idempotent"
 KIMI_CODE_HOME="$H7" ./uninstall.sh >/dev/null; q "sorted(d)==['mine','openosint']" || fail "uninstall removed the wrong tools"
 H7="$T/home8"; tool_install; q "d['openosint']['command'].endswith('openosint-mcp') and 'chrome-devtools' in d" || fail "fresh tools install wrong"
