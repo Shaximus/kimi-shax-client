@@ -9,6 +9,19 @@ function Set-OwnerOnly([string]$Path) {
 $HomeDir = $env:KIMI_CODE_HOME
 if (-not $HomeDir) { $up = $env:USERPROFILE; if (-not $up) { $up = $env:HOME }; $HomeDir = Join-Path $up '.kimi-code' }
 $cfg = Join-Path $HomeDir 'config.toml'
+# tools this installer added (listed in kimi-shax-tools.json); yours are kept
+$mark = Join-Path $HomeDir 'kimi-shax-tools.json'; $mcp = Join-Path $HomeDir 'mcp.json'
+if (Test-Path $mark) {
+    try {
+        $names = @([System.IO.File]::ReadAllText($mark) | ConvertFrom-Json | ForEach-Object { $_ })
+        if (Test-Path $mcp) {
+            $data = [System.IO.File]::ReadAllText($mcp) | ConvertFrom-Json
+            foreach ($n in $names) { if ($data.mcpServers) { $data.mcpServers.PSObject.Properties.Remove($n) } }
+            [System.IO.File]::WriteAllText($mcp, ($data | ConvertTo-Json -Depth 32), (New-Object System.Text.UTF8Encoding($false)))
+        }
+        Remove-Item $mark; Write-Host "removed tools: $($names -join ', ')"
+    } catch { Write-Host "warning: could not remove the tools from mcp.json ($($_.Exception.Message))" -ForegroundColor Yellow }
+}
 if (-not (Test-Path $cfg)) { Write-Host "no config at $cfg"; return }
 $begin = '# >>> kimi-shax (managed block, re-run the installer to update) >>>'; $end = '# <<< kimi-shax <<<'
 function Strip-Key([string]$t) {

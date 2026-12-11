@@ -7,7 +7,7 @@
 #   $env:SHAX_KEY = '<your key>'                # from Shax (omit it to be asked, input hidden)
 #   irm https://raw.githubusercontent.com/Shaximus/kimi-shax-client/main/install.ps1 | iex
 # Or save the file and run:  powershell -ExecutionPolicy Bypass -File install.ps1 -Url https://<host>.ts.net
-# Options: -Url -Key -Alias -Context -Default -NoInstall -NoVerify -Home -NoGit
+# Options: -Url -Key -Alias -Context -Default -NoInstall -NoVerify -NoTools -Home -NoGit
 # ASCII only on purpose (Windows PowerShell 5.1 reads scripts in the ANSI code page).
 
 function Install-KimiShax {
@@ -22,6 +22,7 @@ function Install-KimiShax {
         [switch]$NoInstall,
         [switch]$NoVerify,
         [switch]$NoGit,
+        [switch]$NoTools = [switch][bool]$env:SHAX_NO_TOOLS,
         [string]$Home_ = $null
     )
     $ErrorActionPreference = 'Stop'
@@ -47,6 +48,73 @@ function Install-KimiShax {
                 if ($LASTEXITCODE -ne 0) { throw "icacls exit code $LASTEXITCODE" }
             } elseif (Get-Command chmod -ErrorAction SilentlyContinue) { & chmod 600 $Path }
         } catch { Write-Host "warning: could not restrict permissions on $Path ($($_.Exception.Message)). Treat that file as a secret." -ForegroundColor Yellow }
+    }
+    function Note($m) { Write-Host "    note: $m" -ForegroundColor Yellow }
+    function Test-NodeVersion {
+        if (-not (Get-Command node -ErrorAction SilentlyContinue)) { return $false }
+        $v = [string](& node --version)
+        if ($v -notmatch '^v(\d+)\.(\d+)') { return $false }
+        $a = [int]$Matches[1]; $b = [int]$Matches[2]
+        return ($a -ge 23 -or ($a -eq 22 -and $b -ge 12) -or ($a -eq 20 -and $b -ge 19))
+    }
+    function Install-WithWinget($id, $what) {
+        if ($NoInstall -or -not $isWin -or -not (Get-Command winget -ErrorAction SilentlyContinue)) { return }
+        Say "Installing $what with winget (a permission prompt may appear)"
+        & winget install --id $id -e --accept-package-agreements --accept-source-agreements | Out-Host
+        Refresh-Path
+    }
+    function Add-KimiShaxTools {
+        $browserVersion = '1.16.0'; $osintVersion = '2.38.2'
+        $want = @{}
+        # browser: needs Node.js and Google Chrome
+        if ($isWin) {
+            $chrome = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA) | Where-Object { $_ -and (Test-Path (Join-Path $_ 'Google\Chrome\Application\chrome.exe')) }
+        } else { $chrome = Get-Command google-chrome, google-chrome-stable -ErrorAction SilentlyContinue }
+        if (-not $chrome) { Note 'browser tool skipped: install Google Chrome, then re-run this installer' }
+        else {
+            if (-not (Test-NodeVersion)) { Install-WithWinget 'OpenJS.NodeJS.LTS' 'Node.js (for the browser tool)' }
+            if (-not (Test-NodeVersion)) { Note 'browser tool skipped: install Node.js from https://nodejs.org, then re-run this installer' }
+            else {
+                $npx = @('npx', '-y', "chrome-devtools-mcp@$browserVersion", '--isolated', '--no-usage-statistics')
+                if ($isWin) { $cmd = 'cmd'; $cmdArgs = @('/c') + $npx } else { $cmd = 'npx'; $cmdArgs = $npx[1..($npx.Count - 1)] }
+                $want['chrome-devtools'] = [pscustomobject]@{ command = $cmd; args = $cmdArgs; startupTimeoutMs = 120000 }
+            }
+        }
+        # OSINT: needs uv
+        if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { Install-WithWinget 'astral-sh.uv' 'uv (for the OSINT tool)' }
+        if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { Note 'OSINT tool skipped: install uv from https://docs.astral.sh/uv/, then re-run this installer' }
+        else {
+            & uv tool install --quiet "openosint==$osintVersion" | Out-Host
+            $exe = ''
+            if ($LASTEXITCODE -eq 0) { $exe = Join-Path ([string](& uv tool dir --bin)).Trim() $(if ($isWin) { 'openosint-mcp.exe' } else { 'openosint-mcp' }) }
+            if ($exe -and (Test-Path $exe)) { $want['openosint'] = [pscustomobject]@{ command = $exe; args = @(); startupTimeoutMs = 120000 } }
+            else { Note 'OSINT tool skipped: its install failed' }
+        }
+        if ($want.Count -eq 0) { return }
+        # add to mcp.json, keeping anything already there
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        $path = Join-Path $HomeDir 'mcp.json'; $mark = Join-Path $HomeDir 'kimi-shax-tools.json'
+        $exists = Test-Path $path; $data = $null
+        if ($exists) { try { $data = [System.IO.File]::ReadAllText($path) | ConvertFrom-Json } catch { throw 'mcp.json is not valid JSON, so it was left alone' } }
+        if (-not $data) { $data = [pscustomobject]@{} }
+        if (-not $data.PSObject.Properties['mcpServers']) { $data | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{}) }
+        $ours = @()
+        if (Test-Path $mark) { try { $ours = @([System.IO.File]::ReadAllText($mark) | ConvertFrom-Json | ForEach-Object { $_ }) } catch { $ours = @() } }
+        $added = @()
+        foreach ($n in @($want.Keys)) {
+            if ($data.mcpServers.PSObject.Properties[$n] -and ($ours -notcontains $n)) { Note "you already have a '$n' tool, so yours was kept"; continue }
+            $data.mcpServers | Add-Member -NotePropertyName $n -NotePropertyValue $want[$n] -Force
+            $added += $n; if ($ours -notcontains $n) { $ours += $n }
+        }
+        if ($added.Count -eq 0) { return }
+        if ($exists) {
+            $bak = "$path.bak-shax-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
+            if (-not (Test-Path $bak)) { New-Item -ItemType File -Path $bak | Out-Null }
+            Set-OwnerOnly $bak; [System.IO.File]::WriteAllText($bak, [System.IO.File]::ReadAllText($path), $utf8)
+        }
+        [System.IO.File]::WriteAllText($path, ($data | ConvertTo-Json -Depth 32), $utf8)
+        [System.IO.File]::WriteAllText($mark, (ConvertTo-Json -InputObject @($ours)), $utf8)
+        Say ('Tools ready: ' + ($added -join ', '))
     }
     if ($Alias -notmatch '^[A-Za-z0-9_-]+$') { return (Fail 'Alias may contain only letters, digits, _ and -') }
     if (-not $Url) { $Url = Read-Host 'Gateway URL (from Shax)' }
@@ -151,7 +219,13 @@ function Install-KimiShax {
     Set-OwnerOnly $cfg
     Say "Wrote $cfg (readable only by your user)"
 
-    # 5. Validate the config without invoking any model
+    # 5. Optional tools: a browser and OSINT lookups. A problem here never fails the install.
+    if (-not $NoTools) {
+        Say 'Setting up tools (-NoTools to skip)'
+        try { Add-KimiShaxTools } catch { Write-Host "    note: tools skipped: $($_.Exception.Message)" -ForegroundColor Yellow }
+    }
+
+    # 6. Validate the config without invoking any model
     $k = Get-Command kimi -ErrorAction SilentlyContinue
     if ($k) { $old = $env:KIMI_CODE_HOME; $env:KIMI_CODE_HOME = $HomeDir; try { & kimi provider list | Out-Host } catch { } finally { $env:KIMI_CODE_HOME = $old } }
     Write-Host ''
@@ -168,7 +242,7 @@ if (-not $env:SHAX_NO_AUTORUN) {
     while ($i -lt $a.Count) {
         $n = [string]$a[$i]
         switch -Regex ($n) {
-            '^-(Default|NoInstall|NoVerify|NoGit)$' { $opt[$Matches[1]] = $true; $i++ }
+            '^-(Default|NoInstall|NoVerify|NoGit|NoTools)$' { $opt[$Matches[1]] = $true; $i++ }
             '^-(Url|Key|Alias|ModelId)$' { $opt[$Matches[1]] = [string]$a[$i + 1]; $i += 2 }
             '^-(Context|MaxOutput)$' { $opt[$Matches[1]] = [int]$a[$i + 1]; $i += 2 }
             '^-Home$' { $opt['Home_'] = [string]$a[$i + 1]; $i += 2 }

@@ -7,7 +7,7 @@ umask 077
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
 URL="${SHAX_URL:-}"; KEY="${SHAX_KEY:-}"; ALIAS="shax"; MODEL_ID="local"
-CTX="${SHAX_CONTEXT:-1048576}"; OUT="${SHAX_MAX_OUTPUT:-32768}"; MAKE_DEFAULT=0; DO_INSTALL=1; VERIFY=1
+CTX="${SHAX_CONTEXT:-1048576}"; OUT="${SHAX_MAX_OUTPUT:-32768}"; MAKE_DEFAULT=0; DO_INSTALL=1; VERIFY=1; TOOLS=1; [ -z "${SHAX_NO_TOOLS:-}" ] || TOOLS=0
 HOME_DIR="${KIMI_CODE_HOME:-$HOME/.kimi-code}"
 
 usage() { cat <<U
@@ -18,13 +18,14 @@ Usage: install.sh --url https://<host>.ts.net --key <your-key> [options]
   --default        make it the default model         (default only if you have no config yet)
   --context N      context window to advertise       (default: 1048576, the server's full context)
   --no-install     do not install Kimi Code (it must already be present)
+  --no-tools       do not add the browser and OSINT tools
   --no-verify      skip the connectivity check
   --home DIR       Kimi config dir                   (default: \$KIMI_CODE_HOME or ~/.kimi-code)
 U
 }
 while [ $# -gt 0 ]; do case "$1" in
   --url) URL="$2"; shift 2;; --key) KEY="$2"; shift 2;; --alias) ALIAS="$2"; shift 2;; --default) MAKE_DEFAULT=1; shift;;
-  --context) CTX="$2"; shift 2;; --no-install) DO_INSTALL=0; shift;; --no-verify) VERIFY=0; shift;; --home) HOME_DIR="$2"; shift 2;;
+  --context) CTX="$2"; shift 2;; --no-install) DO_INSTALL=0; shift;; --no-verify) VERIFY=0; shift;; --no-tools) TOOLS=0; shift;; --home) HOME_DIR="$2"; shift 2;;
   -h|--help) usage; exit 0;; *) echo "unknown option: $1" >&2; usage; exit 2;; esac; done
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
@@ -100,7 +101,54 @@ CONF
 install -m 600 "$TMP" "$CFG"
 say "Wrote $CFG (mode 600)"
 
-# 4. Validate the config without invoking any model
+# 4. Optional tools: a browser and OSINT lookups. A problem here never fails the install.
+note() { printf '    note: %s\n' "$*"; }
+setup_tools() {
+  local want="" osint="" bin
+  command -v python3 >/dev/null 2>&1 || { note "tools skipped: python3 is needed to add them"; return 0; }
+  local chrome=0 c
+  for c in google-chrome google-chrome-stable; do command -v "$c" >/dev/null 2>&1 && chrome=1; done
+  [ -d "/Applications/Google Chrome.app" ] && chrome=1
+  if ! command -v npx >/dev/null 2>&1 || ! node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>=23||(a===22&&b>=12)||(a===20&&b>=19)?0:1)' >/dev/null 2>&1; then
+    note "browser tool skipped: install Node.js 22.12 or newer (https://nodejs.org), then re-run this installer"
+  elif [ "$chrome" = 0 ]; then note "browser tool skipped: install Google Chrome, then re-run this installer"
+  else want="browser"; fi
+  if ! command -v uv >/dev/null 2>&1; then note "OSINT tool skipped: install uv (https://docs.astral.sh/uv/), then re-run this installer"
+  elif uv tool install --quiet "openosint==$OSINT_VERSION" && bin="$(uv tool dir --bin)" && [ -x "$bin/openosint-mcp" ]; then osint="$bin/openosint-mcp"
+  else note "OSINT tool skipped: its install failed"; fi
+  [ -n "$want$osint" ] || return 0
+  python3 - "$HOME_DIR" "$want" "$osint" "$BROWSER_VERSION" <<'PY' || { note "tools skipped: could not update mcp.json"; return 0; }
+import json, os, shutil, sys, time
+home, browser, osint, ver = sys.argv[1:5]
+path, mark = os.path.join(home, "mcp.json"), os.path.join(home, "kimi-shax-tools.json")
+data = {}
+if os.path.exists(path):
+    try: data = json.load(open(path, encoding="utf-8-sig"))
+    except ValueError: sys.exit("    note: mcp.json is not valid JSON, so it was left alone")
+try: ours = set(json.load(open(mark)))
+except (OSError, ValueError): ours = set()
+servers = data.setdefault("mcpServers", {})
+want = {}
+if browser: want["chrome-devtools"] = {"command": "npx", "args": ["-y", "chrome-devtools-mcp@" + ver, "--isolated", "--no-usage-statistics"], "startupTimeoutMs": 120000}
+if osint: want["openosint"] = {"command": osint, "args": [], "startupTimeoutMs": 120000}
+changed = False
+for name, spec in want.items():
+    if name in servers and name not in ours: print("    note: you already have a '%s' tool, so yours was kept" % name); continue
+    ours.add(name)
+    if servers.get(name) != spec: servers[name] = spec; changed = True
+if changed:
+    if os.path.exists(path): shutil.copyfile(path, path + ".bak-shax-" + time.strftime("%Y%m%d-%H%M%S"))
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f: json.dump(data, f, indent=2)
+    os.replace(tmp, path)
+json.dump(sorted(ours), open(mark, "w"))
+PY
+  say "Tools ready:${want:+ browser}${osint:+ OSINT}"
+}
+BROWSER_VERSION=1.16.0; OSINT_VERSION=2.38.2
+if [ "$TOOLS" = 1 ]; then say "Setting up tools (--no-tools to skip)"; setup_tools; fi
+
+# 5. Validate the config without invoking any model
 if command -v kimi >/dev/null 2>&1; then KIMI_CODE_HOME="$HOME_DIR" kimi provider list 2>&1 | sed 's/^/    /' || true; fi
 cat <<DONE
 

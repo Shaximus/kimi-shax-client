@@ -1,5 +1,6 @@
 # Run with: pwsh tests/test_install.ps1   (fake local gateway + temp config; sends nothing anywhere, no model is invoked)
 $ErrorActionPreference = 'Stop'
+$env:SHAX_NO_TOOLS = '1'
 $root = Split-Path -Parent $PSScriptRoot
 $env:SHAX_NO_AUTORUN = '1'; . (Join-Path $root 'install.ps1'); Remove-Item Env:SHAX_NO_AUTORUN
 $T = Join-Path ([IO.Path]::GetTempPath()) ("kimishax-" + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $T | Out-Null
@@ -61,6 +62,31 @@ try {
     $h5 = Join-Path $T 'home5'; New-Item -ItemType Directory $h5 | Out-Null; [IO.File]::WriteAllText((Join-Path $h5 'config.toml'), "[providers.shax-ark]`ntype = `"openai`"`napi_key = `"leftover`"`n")
     $r = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h5 6>$null 2>$null
     Check 'install refuses a hand-edited shax-ark section' ($r -eq $false)
+    # tools (fake node/npx/uv/chrome; Linux test host)
+    if (-not $IsWindows) {
+        $tb = Join-Path $T 'tbin'; $ub = Join-Path $T 'uvbin'; New-Item -ItemType Directory $tb, $ub | Out-Null
+        Set-Content (Join-Path $tb 'node') "#!/bin/sh`necho v22.20.0"; foreach ($n in 'npx', 'google-chrome') { Set-Content (Join-Path $tb $n) "#!/bin/sh`nexit 0" }
+        Set-Content (Join-Path $ub 'openosint-mcp') "#!/bin/sh`nexit 0"; Set-Content (Join-Path $tb 'uv') "#!/bin/sh`n[ `"`$2`" = dir ] && echo $ub`nexit 0"
+        & chmod -R +x $tb $ub; $oldPath = $env:PATH; $env:PATH = "${tb}:$oldPath"; Remove-Item Env:SHAX_NO_TOOLS
+        $h8 = Join-Path $T 'home8'; New-Item -ItemType Directory $h8 | Out-Null; $mj = Join-Path $h8 'mcp.json'
+        [IO.File]::WriteAllText($mj, '{"mcpServers":{"mine":{"command":"x","args":["one"]},"openosint":{"command":"my-own"}}}')
+        $r = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h8 6>$null
+        $r2 = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h8 6>$null
+        $raw = [IO.File]::ReadAllText($mj); $m = ($raw | ConvertFrom-Json).mcpServers
+        Check 'tools install returns $true' (($r -eq $true) -and ($r2 -eq $true))
+        Check 'browser tool added' ($m.'chrome-devtools'.command -eq 'npx' -and $m.'chrome-devtools'.args[1] -like 'chrome-devtools-mcp@*')
+        Check 'user tools kept, arrays intact' ($m.openosint.command -eq 'my-own' -and $m.mine.command -eq 'x' -and $raw -match '"one"\s*\]')
+        Check 'mcp.json has no BOM' ([IO.File]::ReadAllBytes($mj)[0] -ne 0xEF)
+        $env:KIMI_CODE_HOME = $h8; & (Join-Path $root 'uninstall.ps1') 6>$null | Out-Null; Remove-Item Env:KIMI_CODE_HOME
+        $m = ([IO.File]::ReadAllText($mj) | ConvertFrom-Json).mcpServers
+        Check 'uninstall removes only our tools' ((($m.PSObject.Properties.Name | Sort-Object) -join ',') -eq 'mine,openosint')
+        $h9 = Join-Path $T 'home9'; New-Item -ItemType Directory $h9 | Out-Null; [IO.File]::WriteAllText((Join-Path $h9 'mcp.json'), '{broken')
+        $r = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h9 6>$null
+        Check 'broken mcp.json left alone, install still succeeds' (($r -eq $true) -and ([IO.File]::ReadAllText((Join-Path $h9 'mcp.json')) -eq '{broken'))
+        $h10 = Join-Path $T 'home10'; $r = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h10 6>$null
+        Check 'openosint args is an empty array' ([IO.File]::ReadAllText((Join-Path $h10 'mcp.json')) -match '"args":\s*\[\s*\]')
+        $env:PATH = $oldPath; $env:SHAX_NO_TOOLS = '1'
+    }
     if (Get-Command kimi -ErrorAction SilentlyContinue) {
         $env:KIMI_CODE_HOME = $h1; $o = (& kimi provider list 2>&1 | Out-String); Remove-Item Env:KIMI_CODE_HOME
         Check 'real kimi parses the config' ($o -match 'shax-ark')

@@ -15,12 +15,12 @@ $env:SHAX_URL = 'https://<URL-FROM-SHAX>'
 $env:SHAX_KEY = '<YOUR-KEY>'     # or skip this line and you will be asked (hidden input)
 irm https://raw.githubusercontent.com/Shaximus/kimi-shax-client/main/install.ps1 | iex
 ```
-It installs **Git for Windows** (needed by Kimi Code; via winget, a permission prompt may appear) and the official **Kimi Code CLI** if missing, checks the connection, and writes your config.
+It installs **Git for Windows** (needed by Kimi Code; via winget, a permission prompt may appear) and the official **Kimi Code CLI** if missing, checks the connection, writes your config, and adds the tools below.
 3. Close PowerShell, open a **new** one, and run `kimi`, then `/model shax`.
 
-If `irm | iex` is blocked, save `install.ps1` from this repo and run `powershell -ExecutionPolicy Bypass -File install.ps1 -Url https://<URL-FROM-SHAX>`. Remove with `uninstall.ps1`. Flags: `-Key`, `-Alias`, `-Context`, `-Default`, `-NoInstall`, `-NoVerify`, `-NoGit`, `-Home`.
+If `irm | iex` is blocked, save `install.ps1` from this repo and run `powershell -ExecutionPolicy Bypass -File install.ps1 -Url https://<URL-FROM-SHAX>`. Remove with `uninstall.ps1`. Flags: `-Key`, `-Alias`, `-Context`, `-Default`, `-NoInstall`, `-NoVerify`, `-NoTools`, `-NoGit`, `-Home`.
 
-**Windows status:** tested here only with PowerShell 7 on Linux against a fake gateway (16 checks), plus the official Windows install command taken from Kimi's docs. It has not yet been run on a real Windows PC; if something fails, send Shax the red error line.
+**Windows status:** the model connection has been installed and used on a real Windows PC. The automatic tool setup is newer and has only been tested with PowerShell on Linux; if a tool fails, the rest still works, and `-NoTools` skips it.
 
 ## Install (Linux, macOS, WSL)
 ```bash
@@ -35,7 +35,15 @@ kimi
 If you do not already have a Kimi config, `shax` becomes your default model. If you do, your config is backed up (`config.toml.bak-shax-<time>`), your own settings are untouched, and `--default` makes `shax` the default.
 Re-running the installer updates the managed block; `uninstall.sh` removes it.
 
-Options: `--alias NAME`, `--context N` (default 1048576, the server's full 1M context), `--no-install`, `--no-verify`, `--home DIR`, `--key KEY` (works, but a key on the command line is visible in process lists and shell history). Env: `SHAX_URL`, `SHAX_KEY`, `SHAX_CONTEXT`, `KIMI_CODE_HOME`.
+Options: `--alias NAME`, `--context N` (default 1048576, the server's full 1M context), `--no-install`, `--no-verify`, `--no-tools`, `--home DIR`, `--key KEY` (works, but a key on the command line is visible in process lists and shell history). Env: `SHAX_URL`, `SHAX_KEY`, `SHAX_CONTEXT`, `KIMI_CODE_HOME`.
+
+## Tools it adds
+| Tool | What it does | Needs |
+|---|---|---|
+| Browser ([chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp)) | Kimi can open and use web pages, in its own clean Chrome that is not logged in to your accounts | Google Chrome, Node.js 22.12+ |
+| OSINT ([OpenOSINT](https://github.com/OpenOSINT/OpenOSINT)) | Passive lookups on domains, IPs and companies | [uv](https://docs.astral.sh/uv/) |
+
+On Windows the installer gets Node.js and uv through winget. On Linux and macOS it uses them if they are there and tells you if not. They run on your PC, in `~/.kimi-code/mcp.json`; tools you already have are kept, and the uninstaller removes only what it added. Images work too: just attach one.
 
 ## Safety notes
 - The URL must be `https://` (plain `http://` is accepted only for localhost). The key is sent in the `Authorization` header on every request.

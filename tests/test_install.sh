@@ -12,7 +12,7 @@ class H(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
 PY
 PORT=$((20000 + RANDOM % 20000)); python3 "$T/stub.py" $PORT & SRV=$!; sleep 0.5
-U="http://127.0.0.1:$PORT"; export KIMI_CODE_HOME="$T/home"; fail() { echo "FAIL: $*"; exit 1; }
+U="http://127.0.0.1:$PORT"; export KIMI_CODE_HOME="$T/home" SHAX_NO_TOOLS=1; fail() { echo "FAIL: $*"; exit 1; }
 # 1 fresh install writes config, mode 600, default model set
 ./install.sh --url "$U" --key testkey-123 --no-install >/dev/null
 grep -q 'default_model = "shax"' "$KIMI_CODE_HOME/config.toml" || fail "default_model missing"
@@ -59,4 +59,22 @@ if KIMI_CODE_HOME="$H5" ./install.sh --url "$U" --key testkey-123 --no-install >
 H6="$T/home6"; mkdir -p "$H6"; printf '[thinking]\nenabled = true\n' > "$H6/config.toml"
 KIMI_CODE_HOME="$H6" ./install.sh --url "$U" --key testkey-123 --no-install >/dev/null 2>&1
 [ "$(grep -c '^\[thinking\]' "$H6/config.toml")" = 1 ] || fail "duplicate [thinking] table"
+# 13 tools: added next to the user's own, idempotent, user's same-named tool kept, removed by uninstall
+B="$T/tbin"; mkdir -p "$B" "$T/uvbin"
+printf '#!/bin/sh\nexit 0\n' > "$B/node"; cp "$B/node" "$B/npx"; cp "$B/node" "$B/google-chrome"; cp "$B/node" "$T/uvbin/openosint-mcp"
+printf '#!/bin/sh\n[ "$2" = dir ] && echo %s\nexit 0\n' "$T/uvbin" > "$B/uv"; chmod +x "$B"/* "$T/uvbin"/*
+H7="$T/home7"; mkdir -p "$H7"; printf '{"mcpServers":{"mine":{"command":"x"},"openosint":{"command":"my-own"}}}' > "$H7/mcp.json"
+tool_install() { PATH="$B:$PATH" SHAX_NO_TOOLS= KIMI_CODE_HOME="$H7" ./install.sh --url "$U" --key testkey-123 --no-install >/dev/null 2>&1; }
+q() { python3 -c "import json,sys;d=json.load(open('$H7/mcp.json'))['mcpServers'];sys.exit(0 if ($1) else 1)"; }
+tool_install || fail "install with tools failed"
+q "d['mine']['command']=='x' and d['openosint']['command']=='my-own' and d['chrome-devtools']['command']=='npx'" || fail "tools merge wrong"
+s1=$(md5sum < "$H7/mcp.json"); tool_install; [ "$s1" = "$(md5sum < "$H7/mcp.json")" ] || fail "tools not idempotent"
+KIMI_CODE_HOME="$H7" ./uninstall.sh >/dev/null; q "sorted(d)==['mine','openosint']" || fail "uninstall removed the wrong tools"
+H7="$T/home8"; tool_install; q "d['openosint']['command'].endswith('openosint-mcp') and 'chrome-devtools' in d" || fail "fresh tools install wrong"
+# 14 a broken mcp.json is left alone and does not fail the install
+H7="$T/home9"; mkdir -p "$H7"; echo '{broken' > "$H7/mcp.json"; tool_install || fail "broken mcp.json failed the install"; [ "$(cat "$H7/mcp.json")" = '{broken' ] || fail "broken mcp.json changed"
+# 15 nothing available: install still succeeds
+mkdir -p "$T/none"; printf '#!/bin/sh\nexit 1\n' > "$T/none/node"; cp "$T/none/node" "$T/none/uv"; chmod +x "$T/none"/*
+PATH="$T/none:$PATH" SHAX_NO_TOOLS= KIMI_CODE_HOME="$T/home10" ./install.sh --url "$U" --key testkey-123 --no-install >/dev/null 2>&1 || fail "missing prerequisites failed the install"
+[ ! -e "$T/home10/mcp.json" ] || fail "mcp.json written with no tools available"
 echo "all client installer tests passed"
