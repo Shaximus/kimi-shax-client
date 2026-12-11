@@ -35,14 +35,14 @@ kimi
 If you do not already have a Kimi config, `shax` becomes your default model. If you do, your config is backed up (`config.toml.bak-shax-<time>`), your own settings are untouched, and `--default` makes `shax` the default.
 Re-running the installer updates the managed block; `uninstall.sh` removes it.
 
-Options: `--alias NAME`, `--context N` (default 262144), `--no-install`, `--no-verify`, `--home DIR`, `--key KEY` (works, but a key on the command line is visible in process lists and shell history). Env: `SHAX_URL`, `SHAX_KEY`, `KIMI_CODE_HOME`.
+Options: `--alias NAME`, `--context N` (default 1048576, the server's full 1M context), `--no-install`, `--no-verify`, `--home DIR`, `--key KEY` (works, but a key on the command line is visible in process lists and shell history). Env: `SHAX_URL`, `SHAX_KEY`, `SHAX_CONTEXT`, `KIMI_CODE_HOME`.
 
 ## Safety notes
 - The URL must be `https://` (plain `http://` is accepted only for localhost). The key is sent in the `Authorization` header on every request.
 - The connectivity check is `GET /v1/models` only; the installer never sends a prompt. The key is passed to curl through stdin, not argv.
 - Your key is stored in `~/.kimi-code/config.toml` (mode 600). Treat that file as a secret.
 - Your prompts and files you send are processed on Shax's computer. Do not send anything you would not want him to be able to see.
-- The model is shared with Shax's own work; if it feels slow, that is why. The context window is advertised as 262,144 tokens by default.
+- The model is shared with Shax's own work; if it feels slow, that is why. The context window is advertised as 1,048,576 tokens by default; one very long session uses a large share of the model's memory, so other people's sessions may slow down.
 
 ## Tests
 `./tests/test_install.sh` (bash) and `pwsh tests/test_install.ps1` (PowerShell) use a fake local gateway and a temp config; they send nothing anywhere.

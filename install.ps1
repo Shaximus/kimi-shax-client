@@ -16,7 +16,7 @@ function Install-KimiShax {
         [string]$Key = $env:SHAX_KEY,
         [string]$Alias = 'shax',
         [string]$ModelId = 'local',
-        [int]$Context = 262144,
+        [int]$Context = $(if ($env:SHAX_CONTEXT) { [int]$env:SHAX_CONTEXT } else { 1048576 }),
         [int]$MaxOutput = 32768,
         [switch]$Default,
         [switch]$NoInstall,

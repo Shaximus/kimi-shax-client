@@ -7,7 +7,7 @@ umask 077
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
 URL="${SHAX_URL:-}"; KEY="${SHAX_KEY:-}"; ALIAS="shax"; MODEL_ID="local"
-CTX="${SHAX_CONTEXT:-262144}"; OUT="${SHAX_MAX_OUTPUT:-32768}"; MAKE_DEFAULT=0; DO_INSTALL=1; VERIFY=1
+CTX="${SHAX_CONTEXT:-1048576}"; OUT="${SHAX_MAX_OUTPUT:-32768}"; MAKE_DEFAULT=0; DO_INSTALL=1; VERIFY=1
 HOME_DIR="${KIMI_CODE_HOME:-$HOME/.kimi-code}"
 
 usage() { cat <<U
@@ -16,7 +16,7 @@ Usage: install.sh --url https://<host>.ts.net --key <your-key> [options]
   --key KEY        your personal API key (prefer env SHAX_KEY or the hidden prompt: a --key value is visible in process lists and shell history)
   --alias NAME     model name shown in /model        (default: shax)
   --default        make it the default model         (default only if you have no config yet)
-  --context N      context window to advertise       (default: 262144; the server supports more but shares one GPU)
+  --context N      context window to advertise       (default: 1048576, the server's full context)
   --no-install     do not install Kimi Code (it must already be present)
   --no-verify      skip the connectivity check
   --home DIR       Kimi config dir                   (default: \$KIMI_CODE_HOME or ~/.kimi-code)
