@@ -67,7 +67,7 @@ fi
 # 3. Config: one managed block, idempotent, existing config is backed up and otherwise untouched
 mkdir -p "$HOME_DIR"; CFG="$HOME_DIR/config.toml"; BEGIN="# >>> kimi-shax (managed block, re-run the installer to update) >>>"; END="# <<< kimi-shax <<<"
 NEW_FILE=0; [ -f "$CFG" ] || NEW_FILE=1
-if [ "$NEW_FILE" = 0 ]; then cp -p "$CFG" "$CFG.bak-shax-$(date +%Y%m%d-%H%M%S)"; fi
+if [ "$NEW_FILE" = 0 ]; then awk -v b="$BEGIN" -v e="$END" '$0==b{skip=1} !skip{print} $0==e{skip=0}' "$CFG" | install -m 600 /dev/stdin "$CFG.bak-shax-$(date +%Y%m%d-%H%M%S)"; fi   # backup without our key block, owner-only
 TMP="$WORK/cfg.new"
 if [ "$NEW_FILE" = 0 ]; then awk -v b="$BEGIN" -v e="$END" '$0==b{skip=1} !skip{print} $0==e{skip=0}' "$CFG" > "$TMP"; else : > "$TMP"; fi
 if [ "$NEW_FILE" = 1 ] || [ "$MAKE_DEFAULT" = 1 ]; then
@@ -99,6 +99,6 @@ cat <<DONE
 
 Done. Start Kimi Code with:   kimi
 Pick the model with:          /model $ALIAS      (or run:  kimi -m $ALIAS)
-Your key is stored only in $CFG. To remove everything: run uninstall.sh from this repo.
+Your key is stored in $CFG (mode 600). To remove everything: run uninstall.sh from this repo.
 Note: your prompts are processed on Shax's machine.
 DONE

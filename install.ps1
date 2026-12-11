@@ -38,6 +38,16 @@ function Install-KimiShax {
         }
     }
 
+    function Set-OwnerOnly([string]$Path) {
+        # restrict to the current user (by SID, so odd user names cannot break it); warn loudly if that fails
+        try {
+            if ($isWin) {
+                $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+                & icacls $Path /inheritance:r /grant:r "*${sid}:(R,W)" | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "icacls exit code $LASTEXITCODE" }
+            } elseif (Get-Command chmod -ErrorAction SilentlyContinue) { & chmod 600 $Path }
+        } catch { Write-Host "warning: could not restrict permissions on $Path ($($_.Exception.Message)). Treat that file as a secret." -ForegroundColor Yellow }
+    }
     if ($Alias -notmatch '^[A-Za-z0-9_-]+$') { return (Fail 'Alias may contain only letters, digits, _ and -') }
     if (-not $Url) { $Url = Read-Host 'Gateway URL (from Shax)' }
     if (-not $Key) {
@@ -110,12 +120,16 @@ function Install-KimiShax {
     $end = '# <<< kimi-shax <<<'
     $newFile = -not (Test-Path $cfg)
     $text = ''
+    $blockPat = '(?s)' + [regex]::Escape($begin) + '.*?' + [regex]::Escape($end) + '\r?\n?'
     if (-not $newFile) {
-        Copy-Item $cfg ("$cfg.bak-shax-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-        $text = [System.IO.File]::ReadAllText($cfg)
-        $pat = '(?s)' + [regex]::Escape($begin) + '.*?' + [regex]::Escape($end) + '\r?\n?'
-        $text = [regex]::Replace($text, $pat, '')
-    }
+        $orig = [System.IO.File]::ReadAllText($cfg)
+        # backup WITHOUT our managed block (so an old key is not copied around), created owner-only before it is written
+        $bak = "$cfg.bak-shax-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
+        New-Item -ItemType File -Path $bak | Out-Null; Set-OwnerOnly $bak
+        [System.IO.File]::WriteAllText($bak, [regex]::Replace($orig, $blockPat, ''), (New-Object System.Text.UTF8Encoding($false)))
+        $text = [regex]::Replace($orig, $blockPat, '')
+    } else { New-Item -ItemType File -Path $cfg | Out-Null }
+    Set-OwnerOnly $cfg   # restrict BEFORE the key is written
     if ($newFile -or $Default) {
         $text = [regex]::Replace($text, '(?m)^default_model\s*=.*\r?\n?', '')
         $text = "default_model = `"$Alias`"`n" + $text
@@ -128,8 +142,8 @@ function Install-KimiShax {
     ) -join "`n"
     # UTF-8 without BOM (a BOM can break TOML parsing; Windows PowerShell 5.1 would add one with Out-File)
     [System.IO.File]::WriteAllText($cfg, ($text + $block + "`n"), (New-Object System.Text.UTF8Encoding($false)))
-    if ($isWin) { try { & icacls $cfg /inheritance:r /grant:r "$($env:USERNAME):(R,W)" | Out-Null } catch { } }
-    Say "Wrote $cfg"
+    Set-OwnerOnly $cfg
+    Say "Wrote $cfg (readable only by your user)"
 
     # 5. Validate the config without invoking any model
     $k = Get-Command kimi -ErrorAction SilentlyContinue
@@ -137,7 +151,7 @@ function Install-KimiShax {
     Write-Host ''
     Write-Host 'Done. Open a NEW PowerShell window, then run:   kimi' -ForegroundColor Green
     Write-Host "Pick the model with:  /model $Alias     (or:  kimi -m $Alias)"
-    Write-Host "Your key is stored only in $cfg. To remove: run uninstall.ps1 from this repo."
+    Write-Host "Your key is stored in $cfg (owner-only). To remove it: run uninstall.ps1 from this repo, then ask Shax to revoke your key."
     Write-Host "Note: your prompts are processed on Shax's machine."
     return $true
 }
