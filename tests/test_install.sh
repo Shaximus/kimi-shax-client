@@ -19,6 +19,7 @@ grep -q 'default_model = "shax"' "$KIMI_CODE_HOME/config.toml" || fail "default_
 grep -q '^\[models.shax\]' "$KIMI_CODE_HOME/config.toml" || fail "model block missing"
 [ "$(stat -c %a "$KIMI_CODE_HOME/config.toml")" = 600 ] || fail "mode not 600"
 grep -q 'default_effort = "high"' "$KIMI_CODE_HOME/config.toml" || fail "default_effort missing"
+grep -q '^\[thinking\]' "$KIMI_CODE_HOME/config.toml" && grep -q 'effort = "high"' "$KIMI_CODE_HOME/config.toml" || fail "[thinking] effort missing"
 # 2 idempotent: re-run does not duplicate
 ./install.sh --url "$U" --key testkey-123 --no-install >/dev/null
 [ "$(grep -c '^\[models.shax\]' "$KIMI_CODE_HOME/config.toml")" = 1 ] || fail "block duplicated"
@@ -54,4 +55,8 @@ grep -rq testkey-123 "$H4" && fail "key still present somewhere in $H4 after uni
 H5="$T/home5"; mkdir -p "$H5"; printf '[providers.shax-ark]\ntype = "openai"\napi_key = "leftover"\n' > "$H5/config.toml"
 if KIMI_CODE_HOME="$H5" ./uninstall.sh >/dev/null 2>&1; then fail "uninstall claimed success with key still present"; fi
 if KIMI_CODE_HOME="$H5" ./install.sh --url "$U" --key testkey-123 --no-install >/dev/null 2>&1; then fail "install overwrote a hand-edited shax-ark section"; fi
+# 12 an existing [thinking] section is respected: never a duplicate table
+H6="$T/home6"; mkdir -p "$H6"; printf '[thinking]\nenabled = true\n' > "$H6/config.toml"
+KIMI_CODE_HOME="$H6" ./install.sh --url "$U" --key testkey-123 --no-install >/dev/null 2>&1
+[ "$(grep -c '^\[thinking\]' "$H6/config.toml")" = 1 ] || fail "duplicate [thinking] table"
 echo "all client installer tests passed"

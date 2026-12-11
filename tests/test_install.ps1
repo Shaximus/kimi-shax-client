@@ -26,6 +26,7 @@ try {
     Check 'default_model set' ($txt -match 'default_model = "shax"')
     Check 'model block present' ($txt -match '(?m)^\[models\.shax\]')
     Check 'default_effort high set (Qwen4 rejects medium)' ($txt -match 'default_effort = "high"')
+    Check '[thinking] effort high written when absent' (($txt -match '(?m)^\[thinking\]') -and ($txt -match 'effort = "high"'))
     Check 'no UTF-8 BOM' (-not ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB))
     Check 'base_url ends with /v1' ($txt -match 'base_url = "http://127\.0\.0\.1:\d+/v1"')
     $r = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h1 6>$null
@@ -47,6 +48,9 @@ try {
     Check 'backup written' ((Get-ChildItem $h2 -Filter 'config.toml.bak-shax-*').Count -ge 1)
     $r = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Default -Home_ $h2 6>$null
     $t2 = [IO.File]::ReadAllText((Join-Path $h2 'config.toml')); Check '-Default switches default to shax' (($t2 -match 'default_model = "shax"') -and ($t2 -notmatch 'default_model = "mine"'))
+    $h7 = Join-Path $T 'home7'; New-Item -ItemType Directory $h7 | Out-Null; [IO.File]::WriteAllText((Join-Path $h7 'config.toml'), "[thinking]`nenabled = true`n")
+    $null = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h7 6>$null 3>$null
+    Check 'existing [thinking] section not duplicated' (([regex]::Matches([IO.File]::ReadAllText((Join-Path $h7 'config.toml')), '(?m)^\[thinking\]')).Count -eq 1)
     # uninstall scrubs older backups and tolerates CRLF; refuses hand-edited leftovers
     $h4 = Join-Path $T 'home4'; $null = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h4 6>$null
     Copy-Item (Join-Path $h4 'config.toml') (Join-Path $h4 'config.toml.bak-shax-old')

@@ -75,6 +75,10 @@ if [ "$NEW_FILE" = 1 ] || [ "$MAKE_DEFAULT" = 1 ]; then
   grep -v '^default_model[[:space:]]*=' "$TMP" > "$WORK/cfg.2" || true; { printf 'default_model = "%s"\n' "$ALIAS"; cat "$WORK/cfg.2"; } > "$TMP"
 fi
 [ -s "$TMP" ] && [ "$(tail -c1 "$TMP" | wc -l)" = 0 ] && echo >> "$TMP"
+# Kimi sends a hard-coded reasoning_effort "medium" on turn 2+ unless a thinking effort is configured; Qwen4 templates reject "medium".
+THINK=""
+if grep -q '^\[thinking\]' "$TMP"; then echo "note: your config already has a [thinking] section; if you ever see a reasoning_effort \"medium\" error, add  effort = \"high\"  under it."
+else THINK=$'\n\n[thinking]\nenabled = true\neffort = "high"'; fi
 cat >> "$TMP" <<CONF
 $BEGIN
 [providers.shax-ark]
@@ -89,7 +93,7 @@ display_name = "Shax (Qwen4 on Ark)"
 max_context_size = $CTX
 max_output_size = $OUT
 capabilities = ["thinking", "image_in"]
-default_effort = "high"
+default_effort = "high"${THINK}
 $END
 CONF
 install -m 600 "$TMP" "$CFG"
