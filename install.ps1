@@ -139,7 +139,7 @@ function Install-KimiShax {
     $block = @(
         $begin, '[providers.shax-ark]', 'type = "openai"', "base_url = `"$Url/v1`"", "api_key = `"$Key`"", '',
         "[models.$Alias]", 'provider = "shax-ark"', "model = `"$ModelId`"", 'display_name = "Shax (Qwen4 on Ark)"',
-        "max_context_size = $Context", "max_output_size = $MaxOutput", 'capabilities = ["thinking", "image_in"]', $end
+        "max_context_size = $Context", "max_output_size = $MaxOutput", 'capabilities = ["thinking", "image_in"]', 'default_effort = "high"', $end
     ) -join "`n"
     # UTF-8 without BOM (a BOM can break TOML parsing; Windows PowerShell 5.1 would add one with Out-File)
     [System.IO.File]::WriteAllText($cfg, ($text + $block + "`n"), (New-Object System.Text.UTF8Encoding($false)))

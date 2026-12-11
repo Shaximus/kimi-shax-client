@@ -25,6 +25,7 @@ try {
     $txt = [IO.File]::ReadAllText($cfg); $bytes = [IO.File]::ReadAllBytes($cfg)
     Check 'default_model set' ($txt -match 'default_model = "shax"')
     Check 'model block present' ($txt -match '(?m)^\[models\.shax\]')
+    Check 'default_effort high set (Qwen4 rejects medium)' ($txt -match 'default_effort = "high"')
     Check 'no UTF-8 BOM' (-not ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB))
     Check 'base_url ends with /v1' ($txt -match 'base_url = "http://127\.0\.0\.1:\d+/v1"')
     $r = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h1 6>$null

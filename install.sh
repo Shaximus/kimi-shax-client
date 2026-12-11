@@ -89,6 +89,7 @@ display_name = "Shax (Qwen4 on Ark)"
 max_context_size = $CTX
 max_output_size = $OUT
 capabilities = ["thinking", "image_in"]
+default_effort = "high"
 $END
 CONF
 install -m 600 "$TMP" "$CFG"

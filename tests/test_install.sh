@@ -18,6 +18,7 @@ U="http://127.0.0.1:$PORT"; export KIMI_CODE_HOME="$T/home"; fail() { echo "FAIL
 grep -q 'default_model = "shax"' "$KIMI_CODE_HOME/config.toml" || fail "default_model missing"
 grep -q '^\[models.shax\]' "$KIMI_CODE_HOME/config.toml" || fail "model block missing"
 [ "$(stat -c %a "$KIMI_CODE_HOME/config.toml")" = 600 ] || fail "mode not 600"
+grep -q 'default_effort = "high"' "$KIMI_CODE_HOME/config.toml" || fail "default_effort missing"
 # 2 idempotent: re-run does not duplicate
 ./install.sh --url "$U" --key testkey-123 --no-install >/dev/null
 [ "$(grep -c '^\[models.shax\]' "$KIMI_CODE_HOME/config.toml")" = 1 ] || fail "block duplicated"
