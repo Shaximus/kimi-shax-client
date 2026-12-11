@@ -123,11 +123,12 @@ function Install-KimiShax {
     $blockPat = '(?s)' + [regex]::Escape($begin) + '.*?' + [regex]::Escape($end) + '\r?\n?'
     if (-not $newFile) {
         $orig = [System.IO.File]::ReadAllText($cfg)
+        $text = [regex]::Replace($orig, $blockPat, '')
+        if ($text -match '(?m)^\[providers\.shax-ark\]') { return (Fail "found a [providers.shax-ark] section outside the managed markers in $cfg (hand-edited?). Remove it and re-run; nothing was changed.") }
         # backup WITHOUT our managed block (so an old key is not copied around), created owner-only before it is written
         $bak = "$cfg.bak-shax-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
         New-Item -ItemType File -Path $bak | Out-Null; Set-OwnerOnly $bak
         [System.IO.File]::WriteAllText($bak, [regex]::Replace($orig, $blockPat, ''), (New-Object System.Text.UTF8Encoding($false)))
-        $text = [regex]::Replace($orig, $blockPat, '')
     } else { New-Item -ItemType File -Path $cfg | Out-Null }
     Set-OwnerOnly $cfg   # restrict BEFORE the key is written
     if ($newFile -or $Default) {

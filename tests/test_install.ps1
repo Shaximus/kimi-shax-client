@@ -46,6 +46,16 @@ try {
     Check 'backup written' ((Get-ChildItem $h2 -Filter 'config.toml.bak-shax-*').Count -ge 1)
     $r = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Default -Home_ $h2 6>$null
     $t2 = [IO.File]::ReadAllText((Join-Path $h2 'config.toml')); Check '-Default switches default to shax' (($t2 -match 'default_model = "shax"') -and ($t2 -notmatch 'default_model = "mine"'))
+    # uninstall scrubs older backups and tolerates CRLF; refuses hand-edited leftovers
+    $h4 = Join-Path $T 'home4'; $null = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h4 6>$null
+    Copy-Item (Join-Path $h4 'config.toml') (Join-Path $h4 'config.toml.bak-shax-old')
+    [IO.File]::WriteAllText((Join-Path $h4 'config.toml'), ([IO.File]::ReadAllText((Join-Path $h4 'config.toml')) -replace "`n", "`r`n"))
+    $env:KIMI_CODE_HOME = $h4; & (Join-Path $root 'uninstall.ps1') 6>$null | Out-Null; Remove-Item Env:KIMI_CODE_HOME
+    $left = (Get-ChildItem $h4 | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join ''
+    Check 'uninstall leaves no key in config or backups (CRLF)' ($left -notmatch 'testkey-123')
+    $h5 = Join-Path $T 'home5'; New-Item -ItemType Directory $h5 | Out-Null; [IO.File]::WriteAllText((Join-Path $h5 'config.toml'), "[providers.shax-ark]`ntype = `"openai`"`napi_key = `"leftover`"`n")
+    $r = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h5 6>$null 2>$null
+    Check 'install refuses a hand-edited shax-ark section' ($r -eq $false)
     if (Get-Command kimi -ErrorAction SilentlyContinue) {
         $env:KIMI_CODE_HOME = $h1; $o = (& kimi provider list 2>&1 | Out-String); Remove-Item Env:KIMI_CODE_HOME
         Check 'real kimi parses the config' ($o -match 'shax-ark')

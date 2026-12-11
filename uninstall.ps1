@@ -11,13 +11,23 @@ if (-not $HomeDir) { $up = $env:USERPROFILE; if (-not $up) { $up = $env:HOME }; 
 $cfg = Join-Path $HomeDir 'config.toml'
 if (-not (Test-Path $cfg)) { Write-Host "no config at $cfg"; return }
 $begin = '# >>> kimi-shax (managed block, re-run the installer to update) >>>'; $end = '# <<< kimi-shax <<<'
-$text = [System.IO.File]::ReadAllText($cfg)
-$text = [regex]::Replace($text, '(?s)' + [regex]::Escape($begin) + '.*?' + [regex]::Escape($end) + '\r?\n?', '')
-$text = [regex]::Replace($text, '(?m)^default_model\s*=\s*"shax"\s*\r?\n?', '')
-# the backup is taken AFTER removing the key, so no copy of it is left behind
+function Strip-Key([string]$t) {
+    $t = [regex]::Replace($t, '(?s)' + [regex]::Escape($begin) + '.*?' + [regex]::Escape($end) + '\r?\n?', '')
+    return [regex]::Replace($t, '(?m)^default_model\s*=\s*"shax"\s*\r?\n?', '')
+}
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$text = Strip-Key ([System.IO.File]::ReadAllText($cfg))
+if ($text -match '(?m)^\[providers\.shax-ark\]') { Write-Host "error: a [providers.shax-ark] section is still present outside the managed markers (hand-edited?). Nothing was changed. Delete that section by hand, then re-run." -ForegroundColor Red; return }
 $bak = "$cfg.bak-shax-uninstall-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
 New-Item -ItemType File -Path $bak | Out-Null; Set-OwnerOnly $bak
-[System.IO.File]::WriteAllText($bak, $text, (New-Object System.Text.UTF8Encoding($false)))
-[System.IO.File]::WriteAllText($cfg, $text, (New-Object System.Text.UTF8Encoding($false)))
-Write-Host "removed the kimi-shax block and your key from $cfg (key-free backup: $bak)."
-Write-Host "Older backups named config.toml.bak-shax-* never contain the key; delete them if you like. Ask Shax to revoke your key."
+[System.IO.File]::WriteAllText($bak, $text, $utf8)
+[System.IO.File]::WriteAllText($cfg, $text, $utf8)
+$n = 0; $bad = 0
+foreach ($f in (Get-ChildItem -Path $HomeDir -Filter 'config.toml.bak-shax-*' -ErrorAction SilentlyContinue)) {
+    $t2 = Strip-Key ([System.IO.File]::ReadAllText($f.FullName))
+    if ($t2 -match '(?m)^\[providers\.shax-ark\]') { Write-Host "warning: could not clean $($f.FullName) (hand-edited?); delete it yourself" -ForegroundColor Yellow; $bad++ }
+    else { Set-OwnerOnly $f.FullName; [System.IO.File]::WriteAllText($f.FullName, $t2, $utf8); $n++ }
+}
+Write-Host "removed the kimi-shax block and your key from $cfg; key-free backup: $bak; scrubbed $n older backup(s)."
+if ($bad -gt 0) { return }
+Write-Host "Ask Shax to revoke your key."

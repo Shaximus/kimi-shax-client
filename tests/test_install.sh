@@ -42,4 +42,15 @@ if ./install.sh --url https://u:p@example.com --key testkey-123 --no-install --n
 mkdir -p "$T/bin"; printf '#!/bin/sh\necho "$@" >> %s/argv.log\ncat >/dev/null\nprintf 200\n' "$T" > "$T/bin/curl"; chmod +x "$T/bin/curl"
 PATH="$T/bin:$PATH" KIMI_CODE_HOME="$T/home3" ./install.sh --url https://example.com --key SECRETKEY-999 --no-install >/dev/null 2>&1 || true
 grep -q SECRETKEY-999 "$T/argv.log" && fail "key leaked into curl arguments"
+# 10 uninstall scrubs the key from older backups and tolerates CRLF markers
+H4="$T/home4"; mkdir -p "$H4"; ./install.sh --url "$U" --key testkey-123 --no-install >/dev/null 2>&1 || true
+KIMI_CODE_HOME="$H4" ./install.sh --url "$U" --key testkey-123 --no-install >/dev/null
+cp "$H4/config.toml" "$H4/config.toml.bak-shax-old"            # simulate a backup made by an earlier version (contains the key)
+sed -i 's/$/\r/' "$H4/config.toml"                              # CRLF line endings, as an editor on Windows would leave
+KIMI_CODE_HOME="$H4" ./uninstall.sh >/dev/null || fail "uninstall failed on CRLF config"
+grep -rq testkey-123 "$H4" && fail "key still present somewhere in $H4 after uninstall"
+# 11 hand-edited markers: refuse instead of claiming success
+H5="$T/home5"; mkdir -p "$H5"; printf '[providers.shax-ark]\ntype = "openai"\napi_key = "leftover"\n' > "$H5/config.toml"
+if KIMI_CODE_HOME="$H5" ./uninstall.sh >/dev/null 2>&1; then fail "uninstall claimed success with key still present"; fi
+if KIMI_CODE_HOME="$H5" ./install.sh --url "$U" --key testkey-123 --no-install >/dev/null 2>&1; then fail "install overwrote a hand-edited shax-ark section"; fi
 echo "all client installer tests passed"
