@@ -7,6 +7,21 @@ This repo contains **no personal data, no URL and no key**: you get those from S
 1. **Tailscale** installed and logged in on your PC, and added to Shax's tailnet (Shax has to invite or share with you). Check: `tailscale status`.
 2. **A personal API key and the gateway URL from Shax.** His gateway gives each person their own key, allows 3 simultaneous requests per key, and does not log message bodies.
 
+## Install on Windows 10/11 (PowerShell)
+1. Install **Tailscale** for Windows (https://tailscale.com/download/windows), sign in, and accept Shax's invite so you are on his tailnet. Check that the tray icon says Connected.
+2. Open **PowerShell** (normal window, not admin) and paste, filling in what Shax sent you:
+```powershell
+$env:SHAX_URL = 'https://<URL-FROM-SHAX>'
+$env:SHAX_KEY = '<YOUR-KEY>'     # or skip this line and you will be asked (hidden input)
+irm https://raw.githubusercontent.com/Shaximus/kimi-shax-client/main/install.ps1 | iex
+```
+It installs **Git for Windows** (needed by Kimi Code; via winget, a permission prompt may appear) and the official **Kimi Code CLI** if missing, checks the connection, and writes your config.
+3. Close PowerShell, open a **new** one, and run `kimi`, then `/model shax`.
+
+If `irm | iex` is blocked, save `install.ps1` from this repo and run `powershell -ExecutionPolicy Bypass -File install.ps1 -Url https://<URL-FROM-SHAX>`. Remove with `uninstall.ps1`. Flags: `-Key`, `-Alias`, `-Context`, `-Default`, `-NoInstall`, `-NoVerify`, `-NoGit`, `-Home`.
+
+**Windows status:** tested here only with PowerShell 7 on Linux against a fake gateway (16 checks), plus the official Windows install command taken from Kimi's docs. It has not yet been run on a real Windows PC; if something fails, send Shax the red error line.
+
 ## Install (Linux, macOS, WSL)
 ```bash
 export SHAX_KEY='<YOUR-KEY>'     # keeps the key out of process lists; or omit it and you will be asked (hidden input)
@@ -28,7 +43,6 @@ Options: `--alias NAME`, `--context N` (default 262144), `--no-install`, `--no-v
 - Your key is stored in `~/.kimi-code/config.toml` (mode 600). Treat that file as a secret.
 - Your prompts and files you send are processed on Shax's computer. Do not send anything you would not want him to be able to see.
 - The model is shared with Shax's own work; if it feels slow, that is why. The context window is advertised as 262,144 tokens by default.
-- Windows (native, not WSL): not provided or tested yet. Use WSL2 with Tailscale reachable from it, or ask Shax.
 
 ## Tests
-`./tests/test_install.sh` uses a fake local gateway and a temp config; it sends nothing anywhere.
+`./tests/test_install.sh` (bash) and `pwsh tests/test_install.ps1` (PowerShell) use a fake local gateway and a temp config; they send nothing anywhere.

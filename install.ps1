@@ -1,0 +1,161 @@
+# kimi-shax-client installer for Windows (PowerShell 5.1 and 7).
+# Installs Git for Windows (needed by Kimi Code) and the official Kimi Code CLI if missing, then adds a `shax`
+# model that talks to Shax's Ark inference gateway over Tailscale. No personal data lives in this repo.
+#
+# Usage (PowerShell):
+#   $env:SHAX_URL = 'https://<host>.ts.net'     # from Shax
+#   $env:SHAX_KEY = '<your key>'                # from Shax (omit it to be asked, input hidden)
+#   irm https://raw.githubusercontent.com/Shaximus/kimi-shax-client/main/install.ps1 | iex
+# Or save the file and run:  powershell -ExecutionPolicy Bypass -File install.ps1 -Url https://<host>.ts.net
+# Options: -Url -Key -Alias -Context -Default -NoInstall -NoVerify -Home -NoGit
+# ASCII only on purpose (Windows PowerShell 5.1 reads scripts in the ANSI code page).
+
+function Install-KimiShax {
+    param(
+        [string]$Url = $env:SHAX_URL,
+        [string]$Key = $env:SHAX_KEY,
+        [string]$Alias = 'shax',
+        [string]$ModelId = 'local',
+        [int]$Context = 262144,
+        [int]$MaxOutput = 32768,
+        [switch]$Default,
+        [switch]$NoInstall,
+        [switch]$NoVerify,
+        [switch]$NoGit,
+        [string]$Home_ = $null
+    )
+    $ErrorActionPreference = 'Stop'
+    function Say($m) { Write-Host "==> $m" -ForegroundColor Cyan }
+    function Fail($m) { Write-Host "error: $m" -ForegroundColor Red; return $false }
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    } catch { }
+    $isWin = ([System.Environment]::OSVersion.Platform -eq 'Win32NT')
+    function Refresh-Path {
+        if ($isWin) {
+            $m = [Environment]::GetEnvironmentVariable('Path', 'Machine'); $u = [Environment]::GetEnvironmentVariable('Path', 'User')
+            $env:Path = (($m, $u) | Where-Object { $_ }) -join ';'
+        }
+    }
+
+    if ($Alias -notmatch '^[A-Za-z0-9_-]+$') { return (Fail 'Alias may contain only letters, digits, _ and -') }
+    if (-not $Url) { $Url = Read-Host 'Gateway URL (from Shax)' }
+    if (-not $Key) {
+        $sec = Read-Host 'Your API key (input hidden)' -AsSecureString
+        $b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+        try { $Key = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }
+    }
+    if (-not $Url) { return (Fail 'no URL given (-Url or $env:SHAX_URL)') }
+    if (-not $Key) { return (Fail 'no key given (-Key or $env:SHAX_KEY)') }
+    $Url = $Url.Trim().TrimEnd('/'); if ($Url.EndsWith('/v1')) { $Url = $Url.Substring(0, $Url.Length - 3) }
+    $Key = $Key.Trim()
+    if ($Url -notmatch '^https://' -and $Url -notmatch '^http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(/|$)') {
+        return (Fail 'URL must start with https:// (plain http is allowed only for localhost). Your key is sent with every request.')
+    }
+    if ($Url -match '^https?://[^/]*@') { return (Fail 'URL must not contain user:password@') }
+    if ($Url -match '["\\\r\n]' -or $Key -match '["\\\r\n\s]') { return (Fail 'URL/key contain characters that are not allowed (quote, backslash, whitespace)') }
+
+    $HomeDir = $Home_
+    if (-not $HomeDir) { $HomeDir = $env:KIMI_CODE_HOME }
+    if (-not $HomeDir) { $up = $env:USERPROFILE; if (-not $up) { $up = $env:HOME }; $HomeDir = Join-Path $up '.kimi-code' }
+
+    # 1. Git for Windows (Kimi Code uses its bundled Git Bash as shell)
+    if ($isWin -and -not $NoGit) {
+        if (Get-Command git -ErrorAction SilentlyContinue) { Say 'Git for Windows already installed' }
+        elseif ($NoInstall) { Say 'Skipping Git install (-NoInstall)' }
+        elseif (Get-Command winget -ErrorAction SilentlyContinue) {
+            Say 'Installing Git for Windows with winget (a permission prompt may appear)'
+            & winget install --id Git.Git -e --accept-package-agreements --accept-source-agreements | Out-Host
+            Refresh-Path
+            if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Write-Host 'Git installed but not visible yet; if kimi complains, close and reopen PowerShell.' -ForegroundColor Yellow }
+        } else { Write-Host 'Git for Windows is required by Kimi Code. Install it from https://git-scm.com/download/win then re-run this installer.' -ForegroundColor Yellow }
+    }
+
+    # 2. Kimi Code CLI (official installer)
+    $kimi = Get-Command kimi -ErrorAction SilentlyContinue
+    $kimiExe = Join-Path $HomeDir 'bin\kimi.exe'
+    if ($kimi -or (Test-Path $kimiExe)) { Say 'Kimi Code already installed' }
+    elseif ($NoInstall) { Say 'Skipping Kimi Code install (-NoInstall)' }
+    else {
+        Say 'Installing Kimi Code CLI with the official installer'
+        $done = $false
+        foreach ($h in 'https://code.kimi.ai/kimi-code/install.ps1', 'https://code.kimi.com/kimi-code/install.ps1') {
+            try { Invoke-Expression ((Invoke-RestMethod -Uri $h -UseBasicParsing)) | Out-Host; $done = $true; break } catch { Write-Host "  installer at $h failed: $($_.Exception.Message)" -ForegroundColor Yellow }
+        }
+        if (-not $done) { return (Fail 'official installer failed; install Kimi Code from https://www.kimi.com/code/docs/ then re-run with -NoInstall') }
+        Refresh-Path
+    }
+
+    # 3. Reach the gateway (GET /v1/models only: nothing is generated)
+    if (-not $NoVerify) {
+        Say "Checking the gateway at $Url"
+        $code = 0
+        try {
+            $r = Invoke-WebRequest -Uri "$Url/v1/models" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 15 -UseBasicParsing
+            $code = [int]$r.StatusCode
+        } catch {
+            $resp = $_.Exception.Response
+            if ($resp) { $code = [int]$resp.StatusCode } else { $code = 0 }
+        }
+        if ($code -eq 200) { Say 'Gateway reachable and key accepted' }
+        elseif ($code -eq 401) { return (Fail 'the gateway says the key is invalid or missing (HTTP 401). Ask Shax for a new key.') }
+        elseif ($code -eq 0) { return (Fail "cannot reach $Url. Is Tailscale running and signed in, and were you added to Shax's tailnet? Check the Tailscale icon in the system tray.") }
+        else { return (Fail "unexpected answer from the gateway (HTTP $code)") }
+    }
+
+    # 4. Config: one managed block, idempotent; an existing config is backed up and otherwise untouched
+    New-Item -ItemType Directory -Force -Path $HomeDir | Out-Null
+    $cfg = Join-Path $HomeDir 'config.toml'
+    $begin = '# >>> kimi-shax (managed block, re-run the installer to update) >>>'
+    $end = '# <<< kimi-shax <<<'
+    $newFile = -not (Test-Path $cfg)
+    $text = ''
+    if (-not $newFile) {
+        Copy-Item $cfg ("$cfg.bak-shax-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        $text = [System.IO.File]::ReadAllText($cfg)
+        $pat = '(?s)' + [regex]::Escape($begin) + '.*?' + [regex]::Escape($end) + '\r?\n?'
+        $text = [regex]::Replace($text, $pat, '')
+    }
+    if ($newFile -or $Default) {
+        $text = [regex]::Replace($text, '(?m)^default_model\s*=.*\r?\n?', '')
+        $text = "default_model = `"$Alias`"`n" + $text
+    }
+    if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) { $text += "`n" }
+    $block = @(
+        $begin, '[providers.shax-ark]', 'type = "openai"', "base_url = `"$Url/v1`"", "api_key = `"$Key`"", '',
+        "[models.$Alias]", 'provider = "shax-ark"', "model = `"$ModelId`"", 'display_name = "Shax (Qwen4 on Ark)"',
+        "max_context_size = $Context", "max_output_size = $MaxOutput", 'capabilities = ["thinking", "image_in"]', $end
+    ) -join "`n"
+    # UTF-8 without BOM (a BOM can break TOML parsing; Windows PowerShell 5.1 would add one with Out-File)
+    [System.IO.File]::WriteAllText($cfg, ($text + $block + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+    if ($isWin) { try { & icacls $cfg /inheritance:r /grant:r "$($env:USERNAME):(R,W)" | Out-Null } catch { } }
+    Say "Wrote $cfg"
+
+    # 5. Validate the config without invoking any model
+    $k = Get-Command kimi -ErrorAction SilentlyContinue
+    if ($k) { $old = $env:KIMI_CODE_HOME; $env:KIMI_CODE_HOME = $HomeDir; try { & kimi provider list | Out-Host } catch { } finally { $env:KIMI_CODE_HOME = $old } }
+    Write-Host ''
+    Write-Host 'Done. Open a NEW PowerShell window, then run:   kimi' -ForegroundColor Green
+    Write-Host "Pick the model with:  /model $Alias     (or:  kimi -m $Alias)"
+    Write-Host "Your key is stored only in $cfg. To remove: run uninstall.ps1 from this repo."
+    Write-Host "Note: your prompts are processed on Shax's machine."
+    return $true
+}
+
+if (-not $env:SHAX_NO_AUTORUN) {
+    # tiny argument parser so it works both piped to iex (no args) and as a file with -Url ... flags
+    $opt = @{}; $a = @($args); $i = 0
+    while ($i -lt $a.Count) {
+        $n = [string]$a[$i]
+        switch -Regex ($n) {
+            '^-(Default|NoInstall|NoVerify|NoGit)$' { $opt[$Matches[1]] = $true; $i++ }
+            '^-(Url|Key|Alias|ModelId)$' { $opt[$Matches[1]] = [string]$a[$i + 1]; $i += 2 }
+            '^-(Context|MaxOutput)$' { $opt[$Matches[1]] = [int]$a[$i + 1]; $i += 2 }
+            '^-Home$' { $opt['Home_'] = [string]$a[$i + 1]; $i += 2 }
+            default { Write-Host "unknown option: $n" -ForegroundColor Red; $i++ }
+        }
+    }
+    $ok = Install-KimiShax @opt
+    # never `exit` when piped to iex: that would close the user's PowerShell window
+    if (-not $ok -and $MyInvocation.MyCommand.Path) { exit 1 }
+}

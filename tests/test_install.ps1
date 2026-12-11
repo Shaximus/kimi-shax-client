@@ -1,0 +1,54 @@
+# Run with: pwsh tests/test_install.ps1   (fake local gateway + temp config; sends nothing anywhere, no model is invoked)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$env:SHAX_NO_AUTORUN = '1'; . (Join-Path $root 'install.ps1'); Remove-Item Env:SHAX_NO_AUTORUN
+$T = Join-Path ([IO.Path]::GetTempPath()) ("kimishax-" + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $T | Out-Null
+$port = Get-Random -Minimum 21000 -Maximum 29000
+@'
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(s):
+        ok = s.headers.get('Authorization') == 'Bearer testkey-123'
+        s.send_response(200 if (s.path == '/v1/models' and ok) else 401); s.end_headers(); s.wfile.write(b'{}')
+    def log_message(*a): pass
+http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
+'@ | Set-Content (Join-Path $T 'stub.py')
+$py = if (Get-Command python3 -ErrorAction SilentlyContinue) { 'python3' } else { 'python' }
+$sp = @{ FilePath = $py; ArgumentList = @((Join-Path $T 'stub.py'), $port); PassThru = $true }
+if ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows) { $sp['WindowStyle'] = 'Hidden' }
+$srv = Start-Process @sp; Start-Sleep -Milliseconds 800
+$fails = 0; function Check($name, $cond) { if ($cond) { Write-Host "ok   $name" } else { Write-Host "FAIL $name" -ForegroundColor Red; $script:fails++ } }
+try {
+    $u = "http://127.0.0.1:$port"; $h1 = Join-Path $T 'home1'; $cfg = Join-Path $h1 'config.toml'
+    $r = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h1 6>$null
+    Check 'fresh install returns $true' ($r -eq $true)
+    $txt = [IO.File]::ReadAllText($cfg); $bytes = [IO.File]::ReadAllBytes($cfg)
+    Check 'default_model set' ($txt -match 'default_model = "shax"')
+    Check 'model block present' ($txt -match '(?m)^\[models\.shax\]')
+    Check 'no UTF-8 BOM' (-not ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB))
+    Check 'base_url ends with /v1' ($txt -match 'base_url = "http://127\.0\.0\.1:\d+/v1"')
+    $r = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h1 6>$null
+    $txt = [IO.File]::ReadAllText($cfg); Check 're-run is idempotent (one block)' (([regex]::Matches($txt, '(?m)^\[models\.shax\]')).Count -eq 1)
+    $before = (Get-FileHash $cfg).Hash
+    $r = Install-KimiShax -Url $u -Key 'wrong' -NoInstall -Home_ $h1 6>$null 2>$null
+    Check 'wrong key refused' ($r -eq $false); Check 'config untouched on failure' ((Get-FileHash $cfg).Hash -eq $before)
+    $r = Install-KimiShax -Url 'http://127.0.0.1:9' -Key 'testkey-123' -NoInstall -Home_ $h1 6>$null 2>$null
+    Check 'unreachable gateway refused' ($r -eq $false)
+    $r = Install-KimiShax -Url 'http://example.com' -Key 'k' -NoInstall -NoVerify -Home_ $h1 6>$null 2>$null
+    Check 'plain http to remote host refused' ($r -eq $false)
+    $r = Install-KimiShax -Url 'https://u:p@example.com' -Key 'k' -NoInstall -NoVerify -Home_ $h1 6>$null 2>$null
+    Check 'userinfo URL refused' ($r -eq $false)
+    $h2 = Join-Path $T 'home2'; New-Item -ItemType Directory $h2 | Out-Null
+    [IO.File]::WriteAllText((Join-Path $h2 'config.toml'), "default_model = `"mine`"`n[providers.mine]`ntype = `"openai`"`nbase_url = `"http://x/v1`"`napi_key = `"k`"`n")
+    $r = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Home_ $h2 6>$null
+    $t2 = [IO.File]::ReadAllText((Join-Path $h2 'config.toml'))
+    Check 'existing default model kept' ($t2 -match 'default_model = "mine"'); Check 'existing provider kept' ($t2 -match '\[providers\.mine\]')
+    Check 'backup written' ((Get-ChildItem $h2 -Filter 'config.toml.bak-shax-*').Count -ge 1)
+    $r = Install-KimiShax -Url $u -Key 'testkey-123' -NoInstall -Default -Home_ $h2 6>$null
+    $t2 = [IO.File]::ReadAllText((Join-Path $h2 'config.toml')); Check '-Default switches default to shax' (($t2 -match 'default_model = "shax"') -and ($t2 -notmatch 'default_model = "mine"'))
+    if (Get-Command kimi -ErrorAction SilentlyContinue) {
+        $env:KIMI_CODE_HOME = $h1; $o = (& kimi provider list 2>&1 | Out-String); Remove-Item Env:KIMI_CODE_HOME
+        Check 'real kimi parses the config' ($o -match 'shax-ark')
+    }
+} finally { Stop-Process -Id $srv.Id -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force $T -ErrorAction SilentlyContinue }
+if ($fails -eq 0) { Write-Host 'all Windows installer tests passed' -ForegroundColor Green } else { Write-Host "$fails test(s) failed" -ForegroundColor Red; exit 1 }
